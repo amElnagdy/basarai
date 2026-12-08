@@ -14,18 +14,28 @@ import { useEffect } from 'react'
 /** Basar's own default accent (petrol) when a brand has no kit color yet. */
 export const BASAR_ACCENT = '#1E6E82'
 
-/**
- * Readable text color for a solid `--brand` fill, by WCAG relative luminance.
- */
-export function onBrandTextColor(hex: string): string {
-  const c = normalizeHex(hex)
-  if (!c) return '#FFFFFF'
-  const toLinear = (v: number) => (v <= 0.03928 ? v / 12.92 : Math.pow((v + 0.055) / 1.055, 2.4))
+const ON_BRAND_LIGHT = '#FFFFFF'
+const ON_BRAND_DARK = '#0B1220'
+
+function relativeLuminance(c: string): number {
+  const toLinear = (v: number) => (v <= 0.04045 ? v / 12.92 : Math.pow((v + 0.055) / 1.055, 2.4))
   const r = toLinear(parseInt(c.slice(0, 2), 16) / 255)
   const g = toLinear(parseInt(c.slice(2, 4), 16) / 255)
   const b = toLinear(parseInt(c.slice(4, 6), 16) / 255)
-  const luminance = 0.2126 * r + 0.7152 * g + 0.0722 * b
-  return luminance > 0.5 ? '#0B1220' : '#FFFFFF'
+  return 0.2126 * r + 0.7152 * g + 0.0722 * b
+}
+
+/**
+ * Readable text color for a solid `--brand` fill: whichever of white or ink
+ * has the higher WCAG contrast ratio against it.
+ */
+export function onBrandTextColor(hex: string): string {
+  const c = normalizeHex(hex)
+  if (!c) return ON_BRAND_LIGHT
+  const brand = relativeLuminance(c)
+  const onLight = 1.05 / (brand + 0.05)
+  const onDark = (brand + 0.05) / (relativeLuminance(ON_BRAND_DARK.slice(1)) + 0.05)
+  return onDark > onLight ? ON_BRAND_DARK : ON_BRAND_LIGHT
 }
 
 /** Accepts #abc / #aabbcc / aabbcc. Returns 6 hex chars, or null if invalid. */
