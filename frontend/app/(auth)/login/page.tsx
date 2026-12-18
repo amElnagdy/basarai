@@ -5,7 +5,7 @@ import { useRouter } from 'next/navigation'
 import Link from 'next/link'
 import { Check, Eye, EyeOff, ImagePlus, KeyRound, Palette } from 'lucide-react'
 import { isClerkAPIResponseError } from '@clerk/nextjs/errors'
-import { useSignIn } from '@clerk/nextjs'
+import { useSignIn } from '@clerk/nextjs/legacy'
 import { AuthShell } from '@/components/auth/auth-shell'
 import { Button } from '@/components/ui/button'
 import { Input } from '@/components/ui/input'
@@ -39,6 +39,10 @@ export default function LoginPage() {
   const [error, setError] = useState<string | null>(null)
   const [loading, setLoading] = useState(false)
   const [checkingInbox, setCheckingInbox] = useState(false)
+  // Device Trust: a password sign-in from an unrecognised browser needs an
+  // emailed one-time code before Clerk completes it.
+  const [needsCode, setNeedsCode] = useState(false)
+  const [code, setCode] = useState('')
   const cancelFlowRef = useRef<(() => void) | null>(null)
 
   useEffect(() => {
@@ -65,12 +69,58 @@ export default function LoginPage() {
         router.refresh()
         return
       }
+      // Device Trust reports needs_client_trust (or needs_second_factor
+      // without Clerk's "Device Trust Status" update); both are satisfied by
+      // an email_code second factor.
+      if (result.status === 'needs_client_trust' || result.status === 'needs_second_factor') {
+        const emailCodeFactor = result.supportedSecondFactors?.find(
+          (factor): factor is Extract<typeof factor, { strategy: 'email_code' }> =>
+            factor.strategy === 'email_code',
+        )
+        if (emailCodeFactor) {
+          await signIn.prepareSecondFactor({
+            strategy: 'email_code',
+            emailAddressId: emailCodeFactor.emailAddressId,
+          })
+          setCode('')
+          setNeedsCode(true)
+          return
+        }
+      }
       setError('Unable to complete sign-in. Please try again.')
     } catch (err) {
       setError(clerkMessage(err))
     } finally {
       setLoading(false)
     }
+  }
+
+  async function handleCode(e: React.FormEvent) {
+    e.preventDefault()
+    setError(null)
+    if (!isLoaded || !signIn || !setActive) return
+    setLoading(true)
+
+    try {
+      const result = await signIn.attemptSecondFactor({ strategy: 'email_code', code })
+      if (result.status === 'complete' && result.createdSessionId) {
+        await setActive({ session: result.createdSessionId })
+        router.push('/brands')
+        router.refresh()
+        return
+      }
+      setError('Unable to complete sign-in. Please try again.')
+    } catch (err) {
+      setError(clerkMessage(err))
+    } finally {
+      setLoading(false)
+    }
+  }
+
+  function backToLogin() {
+    setNeedsCode(false)
+    setCode('')
+    setError(null)
   }
 
   async function handleMagicLink(e: React.FormEvent) {
@@ -156,6 +206,49 @@ export default function LoginPage() {
               it in this browser to continue.
             </CardDescription>
           </CardHeader>
+        </Card>
+      ) : needsCode ? (
+        <Card className="shadow-sm">
+          <CardHeader>
+            <CardTitle className="text-[22px] font-semibold tracking-tight">Check your email</CardTitle>
+            <CardDescription>
+              This browser is new to us. Enter the code we sent to{' '}
+              <strong className="text-foreground">{email}</strong> to finish logging in.
+            </CardDescription>
+          </CardHeader>
+          <form onSubmit={handleCode}>
+            <CardContent className="space-y-4">
+              {error && (
+                <div className="rounded-md bg-[color-mix(in_srgb,hsl(var(--destructive))_8%,white)] p-3 text-[13px] text-destructive">
+                  {error}
+                </div>
+              )}
+              <div className="space-y-2">
+                <Label htmlFor="code">Verification code</Label>
+                <Input
+                  id="code"
+                  inputMode="numeric"
+                  autoComplete="one-time-code"
+                  value={code}
+                  onChange={(e) => setCode(e.target.value.trim())}
+                  required
+                  autoFocus
+                />
+              </div>
+            </CardContent>
+            <CardFooter className="flex flex-col gap-4">
+              <Button type="submit" size="lg" className="w-full" disabled={loading || !code}>
+                {loading ? 'Verifying…' : 'Verify and log in'}
+              </Button>
+              <button
+                type="button"
+                onClick={backToLogin}
+                className="text-center text-[12px] font-medium text-brand underline underline-offset-[2px]"
+              >
+                Use a different account
+              </button>
+            </CardFooter>
+          </form>
         </Card>
       ) : (
         <Card className="shadow-sm">

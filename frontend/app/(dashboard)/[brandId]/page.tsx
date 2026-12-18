@@ -50,11 +50,12 @@ async function loadBrand(brandId: string): Promise<Brand> {
   return payload as Brand
 }
 
-export default async function BrandGeneratorPage({
-  params,
-}: {
-  params: { brandId: string }
-}) {
+export default async function BrandGeneratorPage(
+  props: {
+    params: Promise<{ brandId: string }>
+  }
+) {
+  const params = await props.params
   const { brandId } = params
   const brand = await loadBrand(brandId)
   return (

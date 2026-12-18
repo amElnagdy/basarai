@@ -1,11 +1,11 @@
 'use client'
 
-import { useEffect, useRef, useState } from 'react'
+import { useState } from 'react'
 import { useRouter } from 'next/navigation'
 import Link from 'next/link'
-import { ArrowLeft, Check, ImagePlus, KeyRound, Palette } from 'lucide-react'
+import { ArrowLeft, ImagePlus, KeyRound, Palette } from 'lucide-react'
 import { isClerkAPIResponseError } from '@clerk/nextjs/errors'
-import { useSignUp } from '@clerk/nextjs'
+import { useSignUp } from '@clerk/nextjs/legacy'
 import { AuthShell } from '@/components/auth/auth-shell'
 import { Button } from '@/components/ui/button'
 import { Input } from '@/components/ui/input'
@@ -31,57 +31,75 @@ export default function SignUpPage() {
   const { isLoaded, signUp, setActive } = useSignUp()
   const [email, setEmail] = useState('')
   const [password, setPassword] = useState('')
+  const [code, setCode] = useState('')
   const [error, setError] = useState<string | null>(null)
-  const [success, setSuccess] = useState(false)
+  // true once Clerk has emailed the verification code
+  const [verifying, setVerifying] = useState(false)
   const [loading, setLoading] = useState(false)
-  const cancelFlowRef = useRef<(() => void) | null>(null)
-
-  useEffect(() => {
-    return () => {
-      cancelFlowRef.current?.()
-    }
-  }, [])
+  const [resent, setResent] = useState(false)
 
   async function handleSubmit(e: React.FormEvent) {
     e.preventDefault()
     setError(null)
-    if (!isLoaded || !signUp || !setActive) return
+    if (!isLoaded || !signUp) return
     setLoading(true)
-    cancelFlowRef.current?.()
 
     try {
       await signUp.create({
         emailAddress: email,
         password,
       })
-
-      const { startEmailLinkFlow, cancelEmailLinkFlow } = signUp.createEmailLinkFlow()
-      cancelFlowRef.current = cancelEmailLinkFlow
-
-      setSuccess(true)
-      setLoading(false)
-
-      const attempt = await startEmailLinkFlow({
-        redirectUrl: `${window.location.origin}/auth/verify`,
-      })
-
-      if (
-        attempt.verifications.emailAddress.status === 'verified' &&
-        attempt.status === 'complete' &&
-        attempt.createdSessionId
-      ) {
-        await setActive({ session: attempt.createdSessionId })
-        router.push('/brands')
-        router.refresh()
-      }
+      await signUp.prepareEmailAddressVerification({ strategy: 'email_code' })
+      setCode('')
+      setResent(false)
+      setVerifying(true)
     } catch (err) {
-      setSuccess(false)
       setError(clerkMessage(err))
+    } finally {
       setLoading(false)
     }
   }
 
-  const hero = success ? (
+  async function handleVerify(e: React.FormEvent) {
+    e.preventDefault()
+    setError(null)
+    if (!isLoaded || !signUp || !setActive) return
+    setLoading(true)
+
+    try {
+      const attempt = await signUp.attemptEmailAddressVerification({ code })
+      if (attempt.status === 'complete' && attempt.createdSessionId) {
+        await setActive({ session: attempt.createdSessionId })
+        router.push('/brands')
+        router.refresh()
+        return
+      }
+      setError('Unable to finish creating your account. Please try again.')
+    } catch (err) {
+      setError(clerkMessage(err))
+    } finally {
+      setLoading(false)
+    }
+  }
+
+  async function handleResend() {
+    setError(null)
+    if (!isLoaded || !signUp) return
+    try {
+      await signUp.prepareEmailAddressVerification({ strategy: 'email_code' })
+      setResent(true)
+    } catch (err) {
+      setError(clerkMessage(err))
+    }
+  }
+
+  function startOver() {
+    setVerifying(false)
+    setCode('')
+    setError(null)
+  }
+
+  const hero = verifying ? (
     <>
       Your studio is <em className="text-[#6FB2C0]">almost open.</em>
     </>
@@ -89,6 +107,12 @@ export default function SignUpPage() {
     <>
       Give your brand <em className="text-[#6FB2C0]">vision.</em>
     </>
+  )
+
+  const errorBox = error && (
+    <div className="rounded-md bg-[color-mix(in_srgb,hsl(var(--destructive))_8%,white)] p-3 text-[13px] text-destructive">
+      {error}
+    </div>
   )
 
   return (
@@ -101,26 +125,51 @@ export default function SignUpPage() {
         { icon: ImagePlus, label: 'Every preset, sized correctly' },
       ]}
     >
-      {success ? (
+      {verifying ? (
         <Card className="shadow-sm">
-          <CardHeader className="items-center text-center">
-            <span className="mb-2 inline-flex h-[46px] w-[46px] items-center justify-center rounded-full bg-[color-mix(in_srgb,hsl(var(--success))_14%,white)] text-success">
-              <Check className="h-5 w-5" />
-            </span>
+          <CardHeader>
             <CardTitle className="text-[22px] font-semibold tracking-tight">Check your email</CardTitle>
             <CardDescription>
-              We sent a confirmation link to <strong className="text-foreground">{email}</strong>. Open
-              it in this browser to activate your account.
+              Enter the code we sent to <strong className="text-foreground">{email}</strong> to
+              activate your account.
             </CardDescription>
           </CardHeader>
-          <CardFooter>
-            <Button asChild variant="secondary" size="lg" className="w-full">
-              <Link href="/login">
+          <form onSubmit={handleVerify}>
+            <CardContent className="space-y-4">
+              {errorBox}
+              <div className="space-y-2">
+                <Label htmlFor="code">Verification code</Label>
+                <Input
+                  id="code"
+                  inputMode="numeric"
+                  autoComplete="one-time-code"
+                  value={code}
+                  onChange={(e) => setCode(e.target.value.trim())}
+                  required
+                  autoFocus
+                />
+                <p className="text-[12px] text-muted-foreground">
+                  {resent ? 'A new code is on its way. ' : 'Didn’t get it? '}
+                  <button
+                    type="button"
+                    onClick={handleResend}
+                    className="font-medium text-brand underline underline-offset-[2px]"
+                  >
+                    Resend code
+                  </button>
+                </p>
+              </div>
+            </CardContent>
+            <CardFooter className="flex flex-col gap-4">
+              <Button type="submit" size="lg" className="w-full" disabled={loading || !code}>
+                {loading ? 'Verifying…' : 'Verify and continue'}
+              </Button>
+              <Button type="button" variant="secondary" size="lg" className="w-full" onClick={startOver}>
                 <ArrowLeft className="h-4 w-4" />
-                Back to login
-              </Link>
-            </Button>
-          </CardFooter>
+                Use a different email
+              </Button>
+            </CardFooter>
+          </form>
         </Card>
       ) : (
         <Card className="shadow-sm">
@@ -132,11 +181,7 @@ export default function SignUpPage() {
           </CardHeader>
           <form onSubmit={handleSubmit}>
             <CardContent className="space-y-4">
-              {error && (
-                <div className="rounded-md bg-[color-mix(in_srgb,hsl(var(--destructive))_8%,white)] p-3 text-[13px] text-destructive">
-                  {error}
-                </div>
-              )}
+              {errorBox}
               <div className="space-y-2">
                 <Label htmlFor="email">Email</Label>
                 <Input

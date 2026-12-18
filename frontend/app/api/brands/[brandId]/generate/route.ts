@@ -6,10 +6,8 @@ export const maxDuration = 300
 
 const BACKEND_URL = process.env.NEXT_SERVER_API_URL ?? 'http://127.0.0.1:8000'
 
-export async function POST(
-  request: NextRequest,
-  { params }: { params: { brandId: string } },
-) {
+export async function POST(request: NextRequest, props: { params: Promise<{ brandId: string }> }) {
+  const params = await props.params
   const body = await request.text()
 
   const headers: Record<string, string> = {
