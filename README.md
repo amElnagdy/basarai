@@ -1,6 +1,6 @@
 # Basar AI
 
-Multi-brand social image generator. Built with Next.js 14, FastAPI, and Supabase.
+Multi-brand social image generator. Built with Next.js 15, FastAPI, and Supabase.
 
 ## Quick Start (Docker)
 
@@ -102,7 +102,7 @@ For active development with hot-reload, run the backend and frontend directly.
 
 ### Prerequisites
 
-- Node.js 18+
+- Node.js 20.9+ (required by Next.js 15 and Clerk Core 3)
 - Python 3.13+
 - [Supabase CLI](https://supabase.com/docs/guides/cli/getting-started)
 
