@@ -8,8 +8,9 @@ const BACKEND_URL = process.env.NEXT_SERVER_API_URL ?? 'http://127.0.0.1:8000'
 
 export async function POST(
   request: NextRequest,
-  { params }: { params: { brandId: string } },
+  { params }: { params: Promise<{ brandId: string }> },
 ) {
+  const { brandId } = await params
   const body = await request.text()
 
   const headers: Record<string, string> = {
@@ -20,7 +21,7 @@ export async function POST(
 
   let upstream: Response
   try {
-    upstream = await fetch(`${BACKEND_URL}/brands/${params.brandId}/generate`, {
+    upstream = await fetch(`${BACKEND_URL}/brands/${brandId}/generate`, {
       method: 'POST',
       headers,
       body,
