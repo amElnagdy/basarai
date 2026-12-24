@@ -14,18 +14,36 @@ import { useEffect } from 'react'
 /** Basar's own default accent (petrol) when a brand has no kit color yet. */
 export const BASAR_ACCENT = '#1E6E82'
 
+const LIGHT_TEXT = '#FFFFFF'
+const DARK_INK = '#0B1220'
+
+function relativeLuminance(hex: string): number {
+  const toLinear = (v: number) => (v <= 0.04045 ? v / 12.92 : Math.pow((v + 0.055) / 1.055, 2.4))
+  const r = toLinear(parseInt(hex.slice(0, 2), 16) / 255)
+  const g = toLinear(parseInt(hex.slice(2, 4), 16) / 255)
+  const b = toLinear(parseInt(hex.slice(4, 6), 16) / 255)
+  return 0.2126 * r + 0.7152 * g + 0.0722 * b
+}
+
+function contrastRatio(lumA: number, lumB: number): number {
+  const lighter = Math.max(lumA, lumB)
+  const darker = Math.min(lumA, lumB)
+  return (lighter + 0.05) / (darker + 0.05)
+}
+
+const LIGHT_TEXT_LUMINANCE = relativeLuminance('FFFFFF')
+const DARK_INK_LUMINANCE = relativeLuminance('0B1220')
+
 /**
- * Readable text color for a solid `--brand` fill, by WCAG relative luminance.
+ * Readable text color for a solid `--brand` fill, by WCAG 2.1 contrast ratio.
  */
 export function onBrandTextColor(hex: string): string {
   const c = normalizeHex(hex)
-  if (!c) return '#FFFFFF'
-  const toLinear = (v: number) => (v <= 0.03928 ? v / 12.92 : Math.pow((v + 0.055) / 1.055, 2.4))
-  const r = toLinear(parseInt(c.slice(0, 2), 16) / 255)
-  const g = toLinear(parseInt(c.slice(2, 4), 16) / 255)
-  const b = toLinear(parseInt(c.slice(4, 6), 16) / 255)
-  const luminance = 0.2126 * r + 0.7152 * g + 0.0722 * b
-  return luminance > 0.5 ? '#0B1220' : '#FFFFFF'
+  if (!c) return LIGHT_TEXT
+  const lum = relativeLuminance(c)
+  return contrastRatio(lum, DARK_INK_LUMINANCE) > contrastRatio(lum, LIGHT_TEXT_LUMINANCE)
+    ? DARK_INK
+    : LIGHT_TEXT
 }
 
 /** Accepts #abc / #aabbcc / aabbcc. Returns 6 hex chars, or null if invalid. */
