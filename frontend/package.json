@@ -6,7 +6,8 @@
     "dev": "next dev",
     "build": "next build",
     "start": "next start",
-    "lint": "next lint"
+    "lint": "next lint",
+    "test": "node --test components/brand/__tests__/brand-workspace.test.mjs"
   },
   "dependencies": {
     "@clerk/nextjs": "^7.15.2",
