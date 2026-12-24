@@ -4,7 +4,7 @@ Multi-brand social image generator. Built with Next.js 15, FastAPI, and Supabase
 
 ## Quick Start (Docker)
 
-Get the app running in 5 steps. You need **Docker**, **Node.js/npm** (for the Supabase CLI in step 4), a **Supabase project**, and a **Clerk** application.
+Get the app running in 5 steps. You need **Docker**, **make**, **Node.js/npm** (for the Supabase CLI in step 4), a **Supabase project**, and a **Clerk** application.
 
 ### 1. Clone and enter the repo
 
@@ -70,17 +70,23 @@ Install the [Supabase CLI](https://supabase.com/docs/guides/cli/getting-started)
 ```bash
 supabase login
 supabase link --project-ref <your-project-ref>
-supabase db push
+supabase db push --remote   # older CLI versions that reject --remote: supabase db push
 ```
 
 > **Where is my project ref?** It's in your Supabase Dashboard URL: `supabase.com/dashboard/project/<project-ref>`
 
-Then create the **`brand-assets`** storage bucket in the Dashboard → **Storage → New bucket**:
-- **Public bucket**: Yes
-- **File size limit**: 5 MB
-- **Allowed MIME types**: `image/png, image/jpeg, image/webp`
+The migrations also create the public `brand-assets` storage bucket, so there is nothing to create by hand.
 
-In Clerk, set sign-in `/login`, sign-up `/signup`, and after-sign-in / after-sign-up `/brands`. Add the session token claim `{ "email": "{{user.primary_email_address}}" }` so the backend can read the email.
+Then configure Clerk. The login and signup pages are custom and only collect email and password (login also offers an email link), so the other sign-up requirements must be off:
+
+- **User & authentication → Email:** require the email address, and enable **Email verification link** for sign-up and sign-in.
+- **User & authentication → Password:** enabled.
+- **User & authentication → Phone** and **Username:** not required (simplest: off).
+- **Organizations:** off, or **Membership optional**. If membership is required, sign-in ends on a 404 at `/login/tasks`.
+- **Device Trust** and other session tasks: off.
+- Development instances only: turn **Require the same device and browser** off, or browser tracking protection can break the email link. Keep it on in production.
+- **Paths:** sign-in `/login`, sign-up `/signup`, after sign-in / after sign-up `/brands`.
+- **Sessions → Customize session token:** add `{ "email": "{{user.primary_email_address}}" }` so the backend can read the email.
 
 ### 5. Build and run
 
