@@ -15,11 +15,12 @@ import {
 } from '@/components/ui/card'
 import { ImagePlus, KeyRound, Palette } from 'lucide-react'
 
-type VerifyStatus = 'loading' | 'verified' | 'expired' | 'client_mismatch' | 'failed'
+type VerifyStatus = 'loading' | 'verified' | 'confirmed' | 'expired' | 'client_mismatch' | 'failed'
 
 export default function VerifyEmailLinkPage() {
   const [status, setStatus] = useState<VerifyStatus>('loading')
-  const { handleEmailLinkVerification, loaded } = useClerk()
+  const clerk = useClerk()
+  const { loaded } = clerk
 
   useEffect(() => {
     if (!loaded) return
@@ -28,10 +29,11 @@ export default function VerifyEmailLinkPage() {
 
     async function verify() {
       try {
-        await handleEmailLinkVerification({
+        await clerk.handleEmailLinkVerification({
           redirectUrlComplete: '/brands',
         })
-        if (!cancelled) setStatus('verified')
+        // The link can confirm the email without signing this browser in.
+        if (!cancelled) setStatus(clerk.session ? 'verified' : 'confirmed')
       } catch (err: unknown) {
         let next: VerifyStatus = 'failed'
         if (err instanceof Error && isEmailLinkError(err)) {
@@ -49,7 +51,7 @@ export default function VerifyEmailLinkPage() {
     return () => {
       cancelled = true
     }
-  }, [handleEmailLinkVerification, loaded])
+  }, [clerk, loaded])
 
   const copy = {
     loading: {
@@ -59,6 +61,10 @@ export default function VerifyEmailLinkPage() {
     verified: {
       title: 'You are signed in',
       description: 'Continue to your studio, or close this tab if you already have one open.',
+    },
+    confirmed: {
+      title: 'Your email is confirmed',
+      description: 'Go back to the tab where you started to finish. You can close this one.',
     },
     expired: {
       title: 'This link has expired',

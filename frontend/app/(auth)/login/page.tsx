@@ -1,14 +1,13 @@
 'use client'
 
 import { useEffect, useRef, useState } from 'react'
-import { useRouter } from 'next/navigation'
 import Link from 'next/link'
 import { Check, Eye, EyeOff, ImagePlus, KeyRound, Palette } from 'lucide-react'
-import { isClerkAPIResponseError } from '@clerk/nextjs/errors'
-// Core 3 moved the classic custom-flow hooks to /legacy. They still support
-// email link flows and setActive, which these pages rely on.
-import { useSignIn } from '@clerk/nextjs/legacy'
+// Not the hooks from /legacy: only these can show the browser check that Clerk
+// asks for on a sign-in it finds suspicious.
+import { useSignIn } from '@clerk/nextjs'
 import { AuthShell } from '@/components/auth/auth-shell'
+import { EmailCodeCard } from '@/components/auth/email-code-card'
 import { Button } from '@/components/ui/button'
 import { Input } from '@/components/ui/input'
 import { Label } from '@/components/ui/label'
@@ -21,19 +20,12 @@ import {
   CardHeader,
   CardTitle,
 } from '@/components/ui/card'
+import { AuthFormError, clerkMessage, throwOnError } from '@/lib/clerk-errors'
 
-type LoginMethod = 'password' | 'link'
-
-function clerkMessage(err: unknown): string {
-  if (isClerkAPIResponseError(err) && err.errors[0]?.longMessage) {
-    return err.errors[0].longMessage
-  }
-  return 'Something went wrong. Please try again.'
-}
+type LoginMethod = 'password' | 'email'
 
 export default function LoginPage() {
-  const router = useRouter()
-  const { isLoaded, signIn, setActive } = useSignIn()
+  const { signIn } = useSignIn()
   const [method, setMethod] = useState<LoginMethod>('password')
   const [email, setEmail] = useState('')
   const [password, setPassword] = useState('')
@@ -41,33 +33,64 @@ export default function LoginPage() {
   const [error, setError] = useState<string | null>(null)
   const [loading, setLoading] = useState(false)
   const [checkingInbox, setCheckingInbox] = useState(false)
-  const cancelFlowRef = useRef<(() => void) | null>(null)
+  // Which step Clerk emailed a code for: the sign-in itself, or the check it
+  // adds after a correct password on a new browser (Device Trust).
+  const [codeStep, setCodeStep] = useState<'first' | 'second' | null>(null)
+  const leftRef = useRef(false)
 
   useEffect(() => {
+    leftRef.current = false
     return () => {
-      cancelFlowRef.current?.()
+      leftRef.current = true
     }
   }, [])
+
+  // Finishes the sign-in, or moves on to the second code if Clerk wants one.
+  async function finish() {
+    if (signIn.status === 'complete') {
+      throwOnError(
+        await signIn.finalize({
+          // A full load, because finalize also refreshes this page and that
+          // refresh can cancel a router.push.
+          navigate: ({ decorateUrl }) => window.location.assign(decorateUrl('/brands')),
+        }),
+      )
+      return
+    }
+    if (
+      (signIn.status === 'needs_client_trust' || signIn.status === 'needs_second_factor') &&
+      signIn.supportedSecondFactors.some((factor) => factor.strategy === 'email_code')
+    ) {
+      await sendCode('second')
+      setCodeStep('second')
+      return
+    }
+    throw new AuthFormError('Unable to complete sign-in. Please try again.')
+  }
+
+  async function sendCode(step: 'first' | 'second') {
+    throwOnError(
+      step === 'second' ? await signIn.mfa.sendEmailCode() : await signIn.emailCode.sendCode(),
+    )
+  }
+
+  async function handleCode(code: string) {
+    throwOnError(
+      codeStep === 'second'
+        ? await signIn.mfa.verifyEmailCode({ code })
+        : await signIn.emailCode.verifyCode({ code }),
+    )
+    await finish()
+  }
 
   async function handlePassword(e: React.FormEvent) {
     e.preventDefault()
     setError(null)
-    if (!isLoaded || !signIn || !setActive) return
     setLoading(true)
 
     try {
-      const result = await signIn.create({
-        identifier: email,
-        password,
-        strategy: 'password',
-      })
-      if (result.status === 'complete' && result.createdSessionId) {
-        await setActive({ session: result.createdSessionId })
-        router.push('/brands')
-        router.refresh()
-        return
-      }
-      setError('Unable to complete sign-in. Please try again.')
+      throwOnError(await signIn.password({ identifier: email, password }))
+      await finish()
     } catch (err) {
       setError(clerkMessage(err))
     } finally {
@@ -75,59 +98,45 @@ export default function LoginPage() {
     }
   }
 
-  async function handleMagicLink(e: React.FormEvent) {
+  async function handleEmail(e: React.FormEvent) {
     e.preventDefault()
     setError(null)
-    if (!isLoaded || !signIn || !setActive) return
     setLoading(true)
-    cancelFlowRef.current?.()
 
     try {
-      const { startEmailLinkFlow, cancelEmailLinkFlow } = signIn.createEmailLinkFlow()
-      cancelFlowRef.current = cancelEmailLinkFlow
+      throwOnError(await signIn.create({ identifier: email }))
+      const strategies = signIn.supportedFirstFactors.map((factor) => factor.strategy)
 
-      const created = await signIn.create({ identifier: email })
-      const emailLinkFactor = created.supportedFirstFactors?.find(
-        (factor): factor is Extract<typeof factor, { strategy: 'email_link' }> =>
-          factor.strategy === 'email_link',
-      )
-      if (!emailLinkFactor) {
-        setError('Email link sign-in is not available for this account.')
-        setLoading(false)
+      if (!strategies.includes('email_link')) {
+        // Clerk apps email a code by default; the link is opt-in.
+        if (!strategies.includes('email_code')) {
+          throw new AuthFormError(
+            'Email sign-in is not available for this account. Use your password.',
+          )
+        }
+        await sendCode('first')
+        setCodeStep('first')
         return
       }
 
+      throwOnError(
+        await signIn.emailLink.sendLink({
+          verificationUrl: `${window.location.origin}/auth/verify`,
+        }),
+      )
       setCheckingInbox(true)
       setLoading(false)
 
-      const attempt = await startEmailLinkFlow({
-        emailAddressId: emailLinkFactor.emailAddressId,
-        redirectUrl: `${window.location.origin}/auth/verify`,
-      })
-
-      if (
-        attempt.firstFactorVerification.status === 'verified' &&
-        attempt.status === 'complete' &&
-        attempt.createdSessionId
-      ) {
-        await setActive({ session: attempt.createdSessionId })
-        router.push('/brands')
-        router.refresh()
-        return
+      throwOnError(await signIn.emailLink.waitForVerification())
+      if (leftRef.current) return
+      if (signIn.firstFactorVerification.status === 'expired') {
+        throw new AuthFormError('The email link has expired. Request a new one.')
       }
-
-      if (attempt.firstFactorVerification.status === 'expired') {
-        setCheckingInbox(false)
-        setError('The email link has expired. Request a new one.')
-        return
-      }
-
-      setCheckingInbox(false)
-      setError('Unable to complete sign-in. Please try again.')
+      await finish()
     } catch (err) {
-      setCheckingInbox(false)
       setError(clerkMessage(err))
     } finally {
+      setCheckingInbox(false)
       setLoading(false)
     }
   }
@@ -146,7 +155,16 @@ export default function LoginPage() {
         { icon: KeyRound, label: 'Bring your own OpenAI or Gemini key' },
       ]}
     >
-      {checkingInbox ? (
+      {codeStep ? (
+        <EmailCodeCard
+          key={codeStep}
+          email={email}
+          submitLabel="Log in"
+          onVerify={handleCode}
+          onResend={() => sendCode(codeStep)}
+          onBack={() => setCodeStep(null)}
+        />
+      ) : checkingInbox ? (
         <Card className="shadow-sm">
           <CardHeader className="items-center text-center">
             <span className="mb-2 inline-flex h-[46px] w-[46px] items-center justify-center rounded-full bg-[color-mix(in_srgb,hsl(var(--success))_14%,white)] text-success">
@@ -164,10 +182,10 @@ export default function LoginPage() {
           <CardHeader>
             <CardTitle className="text-[22px] font-semibold tracking-tight">Log in</CardTitle>
             <CardDescription>
-              Enter your email and password, or have us email you a link.
+              Enter your email and password, or sign in by email.
             </CardDescription>
           </CardHeader>
-          <form onSubmit={method === 'password' ? handlePassword : handleMagicLink}>
+          <form onSubmit={method === 'password' ? handlePassword : handleEmail}>
             <CardContent className="space-y-4">
               {error && (
                 <div className="rounded-md bg-[color-mix(in_srgb,hsl(var(--destructive))_8%,white)] p-3 text-[13px] text-destructive">
@@ -181,7 +199,7 @@ export default function LoginPage() {
                 onChange={setMethod}
                 options={[
                   { value: 'password', label: 'Password' },
-                  { value: 'link', label: 'Email me a link' },
+                  { value: 'email', label: 'Sign in by email' },
                 ]}
               />
               <div className="space-y-2">
@@ -222,14 +240,14 @@ export default function LoginPage() {
               )}
             </CardContent>
             <CardFooter className="flex flex-col gap-4">
-              <Button type="submit" size="lg" className="w-full" disabled={loading || !isLoaded}>
+              <Button type="submit" size="lg" className="w-full" disabled={loading}>
                 {loading
                   ? method === 'password'
                     ? 'Logging in…'
-                    : 'Sending link…'
+                    : 'Sending email…'
                   : method === 'password'
                     ? 'Log in'
-                    : 'Email me a link'}
+                    : 'Email me'}
               </Button>
               <p className="text-center text-[12px] text-muted-foreground">
                 Don&apos;t have an account?{' '}

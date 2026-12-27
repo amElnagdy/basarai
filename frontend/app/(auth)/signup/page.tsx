@@ -1,14 +1,13 @@
 'use client'
 
 import { useEffect, useRef, useState } from 'react'
-import { useRouter } from 'next/navigation'
 import Link from 'next/link'
 import { ArrowLeft, Check, ImagePlus, KeyRound, Palette } from 'lucide-react'
-import { isClerkAPIResponseError } from '@clerk/nextjs/errors'
-// Core 3 moved the classic custom-flow hooks to /legacy. They still support
-// email link flows and setActive, which this page relies on.
-import { useSignUp } from '@clerk/nextjs/legacy'
+// Not the hooks from /legacy: only these can show the browser check that new
+// Clerk apps ask for on a sign-up they find suspicious.
+import { useSignUp } from '@clerk/nextjs'
 import { AuthShell } from '@/components/auth/auth-shell'
+import { EmailCodeCard } from '@/components/auth/email-code-card'
 import { Button } from '@/components/ui/button'
 import { Input } from '@/components/ui/input'
 import { Label } from '@/components/ui/label'
@@ -20,70 +19,90 @@ import {
   CardHeader,
   CardTitle,
 } from '@/components/ui/card'
-
-function clerkMessage(err: unknown): string {
-  if (isClerkAPIResponseError(err) && err.errors[0]?.longMessage) {
-    return err.errors[0].longMessage
-  }
-  return 'Something went wrong. Please try again.'
-}
+import { AuthFormError, clerkMessage, missingFieldsError, throwOnError } from '@/lib/clerk-errors'
 
 export default function SignUpPage() {
-  const router = useRouter()
-  const { isLoaded, signUp, setActive } = useSignUp()
+  const { signUp } = useSignUp()
   const [email, setEmail] = useState('')
   const [password, setPassword] = useState('')
   const [error, setError] = useState<string | null>(null)
-  const [success, setSuccess] = useState(false)
+  // How Clerk verifies the email: a code by default, a link if the app enables it.
+  const [verifying, setVerifying] = useState<'code' | 'link' | null>(null)
   const [loading, setLoading] = useState(false)
-  const cancelFlowRef = useRef<(() => void) | null>(null)
+  const leftRef = useRef(false)
 
   useEffect(() => {
+    leftRef.current = false
     return () => {
-      cancelFlowRef.current?.()
+      leftRef.current = true
     }
   }, [])
+
+  // Call once the email is verified.
+  async function finish() {
+    if (signUp.status !== 'complete') {
+      if (signUp.missingFields.length > 0) throw missingFieldsError(signUp.missingFields)
+      throw new AuthFormError('Sign-up is not finished yet. Please try again.')
+    }
+    throwOnError(
+      await signUp.finalize({
+        // A full load, because finalize also refreshes this page and that
+        // refresh can cancel a router.push.
+        navigate: ({ decorateUrl }) => window.location.assign(decorateUrl('/brands')),
+      }),
+    )
+  }
 
   async function handleSubmit(e: React.FormEvent) {
     e.preventDefault()
     setError(null)
-    if (!isLoaded || !signUp || !setActive) return
     setLoading(true)
-    cancelFlowRef.current?.()
 
     try {
-      await signUp.create({
-        emailAddress: email,
-        password,
-      })
+      throwOnError(await signUp.password({ emailAddress: email, password }))
 
-      const { startEmailLinkFlow, cancelEmailLinkFlow } = signUp.createEmailLinkFlow()
-      cancelFlowRef.current = cancelEmailLinkFlow
+      if (signUp.status === 'complete') {
+        await finish()
+        return
+      }
+      if (signUp.missingFields.length > 0) throw missingFieldsError(signUp.missingFields)
 
-      setSuccess(true)
+      if (!signUp.verifications.emailAddress.supportedStrategies.includes('email_link')) {
+        throwOnError(await signUp.verifications.sendEmailCode())
+        setVerifying('code')
+        return
+      }
+
+      throwOnError(
+        await signUp.verifications.sendEmailLink({
+          verificationUrl: `${window.location.origin}/auth/verify`,
+        }),
+      )
+      setVerifying('link')
       setLoading(false)
 
-      const attempt = await startEmailLinkFlow({
-        redirectUrl: `${window.location.origin}/auth/verify`,
-      })
-
-      if (
-        attempt.verifications.emailAddress.status === 'verified' &&
-        attempt.status === 'complete' &&
-        attempt.createdSessionId
-      ) {
-        await setActive({ session: attempt.createdSessionId })
-        router.push('/brands')
-        router.refresh()
+      throwOnError(await signUp.verifications.waitForEmailLinkVerification())
+      if (leftRef.current) return
+      if (signUp.verifications.emailAddress.status !== 'verified') {
+        throw new AuthFormError(
+          'That link did not work or has expired. Sign up again to get a new one.',
+        )
       }
+      await finish()
     } catch (err) {
-      setSuccess(false)
+      setVerifying(null)
       setError(clerkMessage(err))
+    } finally {
       setLoading(false)
     }
   }
 
-  const hero = success ? (
+  async function handleCode(code: string) {
+    throwOnError(await signUp.verifications.verifyEmailCode({ code }))
+    await finish()
+  }
+
+  const hero = verifying ? (
     <>
       Your studio is <em className="text-[#6FB2C0]">almost open.</em>
     </>
@@ -103,7 +122,15 @@ export default function SignUpPage() {
         { icon: ImagePlus, label: 'Every preset, sized correctly' },
       ]}
     >
-      {success ? (
+      {verifying === 'code' ? (
+        <EmailCodeCard
+          email={email}
+          submitLabel="Verify and continue"
+          onVerify={handleCode}
+          onResend={async () => throwOnError(await signUp.verifications.sendEmailCode())}
+          onBack={() => setVerifying(null)}
+        />
+      ) : verifying === 'link' ? (
         <Card className="shadow-sm">
           <CardHeader className="items-center text-center">
             <span className="mb-2 inline-flex h-[46px] w-[46px] items-center justify-center rounded-full bg-[color-mix(in_srgb,hsl(var(--success))_14%,white)] text-success">
@@ -167,7 +194,7 @@ export default function SignUpPage() {
               <div id="clerk-captcha" />
             </CardContent>
             <CardFooter className="flex flex-col gap-4">
-              <Button type="submit" size="lg" className="w-full" disabled={loading || !isLoaded}>
+              <Button type="submit" size="lg" className="w-full" disabled={loading}>
                 {loading ? 'Creating account…' : 'Sign up'}
               </Button>
               <p className="text-center text-[12px] text-muted-foreground">

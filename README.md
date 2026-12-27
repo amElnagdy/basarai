@@ -4,7 +4,7 @@ Multi-brand social image generator. Built with Next.js 15, FastAPI, and Supabase
 
 ## Quick Start (Docker)
 
-Get the app running in 5 steps. You need **Docker**, **Node.js/npm** (for the Supabase CLI in step 4), a **Supabase project**, and a **Clerk** application.
+Get the app running in 5 steps. You need **Docker**, **make**, **Node.js/npm** (for the Supabase CLI in step 4), a **Supabase project**, and a **Clerk** application.
 
 ### 1. Clone and enter the repo
 
@@ -47,6 +47,7 @@ SUPABASE_SECRET_KEY=sb_secret_...
 CLERK_SECRET_KEY=sk_test_...
 CLERK_ISSUER=https://<frontend-api-host>
 CLERK_AUTHORIZED_PARTIES=http://localhost:3001,http://localhost:3000
+ADMIN_EMAILS=you@example.com
 ```
 
 `CLERK_AUTHORIZED_PARTIES` must include the origin the browser actually uses (`http://localhost:3001` under `make up`, `http://localhost:3000` for `npm run dev`, the HTTPS origin in production).
@@ -70,17 +71,26 @@ Install the [Supabase CLI](https://supabase.com/docs/guides/cli/getting-started)
 ```bash
 supabase login
 supabase link --project-ref <your-project-ref>
-supabase db push
+supabase db push --remote
 ```
+
+> **CLI version**: Supabase CLI 3 pushes to a local database unless you pass `--remote`. On version 2, run `supabase db push` without it.
 
 > **Where is my project ref?** It's in your Supabase Dashboard URL: `supabase.com/dashboard/project/<project-ref>`
 
-Then create the **`brand-assets`** storage bucket in the Dashboard → **Storage → New bucket**:
-- **Public bucket**: Yes
-- **File size limit**: 5 MB
-- **Allowed MIME types**: `image/png, image/jpeg, image/webp`
+The migrations also create the public `brand-assets` storage bucket, so there is nothing to create by hand.
 
-In Clerk, set sign-in `/login`, sign-up `/signup`, and after-sign-in / after-sign-up `/brands`. Add the session token claim `{ "email": "{{user.primary_email_address}}" }` so the backend can read the email.
+Then add one setting in Clerk: **Sessions → Customize session token**, so the backend can read the email. Every account needs it, not only the admin: without it, logging in sends you straight back to the login page.
+
+```json
+{ "email": "{{user.primary_email_address}}" }
+```
+
+The rest of a new Clerk app's default settings work as they are. If you changed them, check that:
+
+- **User & authentication:** sign-up with email and with password are on, and phone and username are not required. The sign-up form only collects email and password.
+- **Email verification link** is optional. With it off (the default), Basar emails a 6-digit code. If you turn it on, also turn **Require the same device and browser** off on development instances, because browser tracking protection can break the link there. Keep it on in production.
+- **Organizations** are off, or membership is optional. If membership is required, sign-in ends on a 404 at `/login/tasks`.
 
 ### 5. Build and run
 
@@ -90,9 +100,22 @@ make up
 
 The app is now running at **http://localhost:3001**.
 
+Sign up with the email you put in `ADMIN_EMAILS` to get the admin page.
+
 Check health: `make health` | View logs: `make logs`
 
 > **Port**: The app is mapped to host port `3001` by default. Override with `make up APP_PORT=<port>`. If you change the port, also update `CORS_ORIGINS` in `backend/.env` to match.
+
+### If your fork is older
+
+Clerk and Supabase changed their defaults in late 2026, and forks made before this repo caught up fail on new accounts: "This app uses an outdated version of Clerk", a sign-up error about `email_link`, or `permission denied for table profiles`. Bring your fork up to date from inside its folder, then rebuild:
+
+```bash
+gh repo sync <your-username>/basarai
+git pull
+supabase db push --remote
+make restart
+```
 
 ---
 
