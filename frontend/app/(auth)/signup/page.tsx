@@ -1,14 +1,14 @@
 'use client'
 
 import { useEffect, useRef, useState } from 'react'
-import { useRouter } from 'next/navigation'
 import Link from 'next/link'
 import { ArrowLeft, Check, ImagePlus, KeyRound, Palette } from 'lucide-react'
 import { isClerkAPIResponseError } from '@clerk/nextjs/errors'
 // Core 3 moved the classic custom-flow hooks to /legacy. They still support
-// email link flows and setActive, which this page relies on.
+// email code and link flows and setActive, which this page relies on.
 import { useSignUp } from '@clerk/nextjs/legacy'
 import { AuthShell } from '@/components/auth/auth-shell'
+import { EmailCodeCard } from '@/components/auth/email-code-card'
 import { Button } from '@/components/ui/button'
 import { Input } from '@/components/ui/input'
 import { Label } from '@/components/ui/label'
@@ -21,7 +21,18 @@ import {
   CardTitle,
 } from '@/components/ui/card'
 
+// The form only collects email and password. Anything else the Clerk app
+// requires would leave the sign-up unfinished after the email is verified.
+class SignUpSettingsError extends Error {
+  constructor(fields: string[]) {
+    super(
+      `Your Clerk app also requires: ${fields.join(', ').replace(/_/g, ' ')}. In the Clerk dashboard, open User & authentication, make it optional, then sign up again.`,
+    )
+  }
+}
+
 function clerkMessage(err: unknown): string {
+  if (err instanceof SignUpSettingsError) return err.message
   if (isClerkAPIResponseError(err) && err.errors[0]?.longMessage) {
     return err.errors[0].longMessage
   }
@@ -29,12 +40,12 @@ function clerkMessage(err: unknown): string {
 }
 
 export default function SignUpPage() {
-  const router = useRouter()
   const { isLoaded, signUp, setActive } = useSignUp()
   const [email, setEmail] = useState('')
   const [password, setPassword] = useState('')
   const [error, setError] = useState<string | null>(null)
-  const [success, setSuccess] = useState(false)
+  // How Clerk verifies the email: a code by default, a link if the app enables it.
+  const [verifying, setVerifying] = useState<'code' | 'link' | null>(null)
   const [loading, setLoading] = useState(false)
   const cancelFlowRef = useRef<(() => void) | null>(null)
 
@@ -44,6 +55,14 @@ export default function SignUpPage() {
     }
   }, [])
 
+  async function finish(sessionId: string) {
+    if (!setActive) return
+    await setActive({ session: sessionId })
+    // A full load, because setActive also refreshes this page and that refresh
+    // can cancel a router.push.
+    window.location.assign('/brands')
+  }
+
   async function handleSubmit(e: React.FormEvent) {
     e.preventDefault()
     setError(null)
@@ -52,38 +71,60 @@ export default function SignUpPage() {
     cancelFlowRef.current?.()
 
     try {
-      await signUp.create({
+      const created = await signUp.create({
         emailAddress: email,
         password,
       })
 
-      const { startEmailLinkFlow, cancelEmailLinkFlow } = signUp.createEmailLinkFlow()
+      if (created.status === 'complete' && created.createdSessionId) {
+        await finish(created.createdSessionId)
+        return
+      }
+      if (created.missingFields.length > 0) throw new SignUpSettingsError(created.missingFields)
+
+      if (!created.verifications.emailAddress.supportedStrategies.includes('email_link')) {
+        await created.prepareEmailAddressVerification({ strategy: 'email_code' })
+        setVerifying('code')
+        return
+      }
+
+      const { startEmailLinkFlow, cancelEmailLinkFlow } = created.createEmailLinkFlow()
       cancelFlowRef.current = cancelEmailLinkFlow
 
-      setSuccess(true)
+      setVerifying('link')
       setLoading(false)
 
       const attempt = await startEmailLinkFlow({
         redirectUrl: `${window.location.origin}/auth/verify`,
       })
 
-      if (
-        attempt.verifications.emailAddress.status === 'verified' &&
-        attempt.status === 'complete' &&
-        attempt.createdSessionId
-      ) {
-        await setActive({ session: attempt.createdSessionId })
-        router.push('/brands')
-        router.refresh()
+      if (attempt.status === 'complete' && attempt.createdSessionId) {
+        await finish(attempt.createdSessionId)
+        return
       }
+      if (attempt.missingFields.length > 0) throw new SignUpSettingsError(attempt.missingFields)
+      setVerifying(null)
+      setError('That link did not work or has expired. Sign up again to get a new one.')
     } catch (err) {
-      setSuccess(false)
+      setVerifying(null)
       setError(clerkMessage(err))
+    } finally {
       setLoading(false)
     }
   }
 
-  const hero = success ? (
+  async function handleCode(code: string) {
+    if (!signUp) return
+    const attempt = await signUp.attemptEmailAddressVerification({ code })
+    if (attempt.status === 'complete' && attempt.createdSessionId) {
+      await finish(attempt.createdSessionId)
+      return
+    }
+    if (attempt.missingFields.length > 0) throw new SignUpSettingsError(attempt.missingFields)
+    throw new Error(`Unexpected sign-up status: ${attempt.status}`)
+  }
+
+  const hero = verifying ? (
     <>
       Your studio is <em className="text-[#6FB2C0]">almost open.</em>
     </>
@@ -103,7 +144,16 @@ export default function SignUpPage() {
         { icon: ImagePlus, label: 'Every preset, sized correctly' },
       ]}
     >
-      {success ? (
+      {verifying === 'code' ? (
+        <EmailCodeCard
+          email={email}
+          submitLabel="Verify and continue"
+          onVerify={handleCode}
+          onResend={async () => signUp?.prepareEmailAddressVerification({ strategy: 'email_code' })}
+          onBack={() => setVerifying(null)}
+          errorMessage={clerkMessage}
+        />
+      ) : verifying === 'link' ? (
         <Card className="shadow-sm">
           <CardHeader className="items-center text-center">
             <span className="mb-2 inline-flex h-[46px] w-[46px] items-center justify-center rounded-full bg-[color-mix(in_srgb,hsl(var(--success))_14%,white)] text-success">
