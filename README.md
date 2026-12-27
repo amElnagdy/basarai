@@ -106,9 +106,9 @@ Check health: `make health` | View logs: `make logs`
 
 > **Port**: The app is mapped to host port `3001` by default. Override with `make up APP_PORT=<port>`. If you change the port, also update `CORS_ORIGINS` in `backend/.env` to match.
 
-### If you forked before December 20, 2026
+### If your fork is older
 
-New Clerk apps reject the Clerk version Basar used before that date ("This app uses an outdated version of Clerk"). Bring your fork up to date from inside its folder, then rebuild:
+Clerk and Supabase changed their defaults in late 2026, and forks made before this repo caught up fail on new accounts: "This app uses an outdated version of Clerk", a sign-up error about `email_link`, or `permission denied for table profiles`. Bring your fork up to date from inside its folder, then rebuild:
 
 ```bash
 gh repo sync <your-username>/basarai
