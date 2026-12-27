@@ -80,7 +80,7 @@ supabase db push --remote
 
 The migrations also create the public `brand-assets` storage bucket, so there is nothing to create by hand.
 
-Then add one setting in Clerk: **Sessions → Customize session token**, so the backend can read the email:
+Then add one setting in Clerk: **Sessions → Customize session token**, so the backend can read the email. Every account needs it, not only the admin: without it, logging in sends you straight back to the login page.
 
 ```json
 { "email": "{{user.primary_email_address}}" }

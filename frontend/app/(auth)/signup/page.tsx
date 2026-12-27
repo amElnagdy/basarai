@@ -3,10 +3,9 @@
 import { useEffect, useRef, useState } from 'react'
 import Link from 'next/link'
 import { ArrowLeft, Check, ImagePlus, KeyRound, Palette } from 'lucide-react'
-import { isClerkAPIResponseError } from '@clerk/nextjs/errors'
-// Core 3 moved the classic custom-flow hooks to /legacy. They still support
-// email code and link flows and setActive, which this page relies on.
-import { useSignUp } from '@clerk/nextjs/legacy'
+// Not the hooks from /legacy: only these can show the browser check that new
+// Clerk apps ask for on a sign-up they find suspicious.
+import { useSignUp } from '@clerk/nextjs'
 import { AuthShell } from '@/components/auth/auth-shell'
 import { EmailCodeCard } from '@/components/auth/email-code-card'
 import { Button } from '@/components/ui/button'
@@ -20,91 +19,76 @@ import {
   CardHeader,
   CardTitle,
 } from '@/components/ui/card'
-
-// The form only collects email and password. Anything else the Clerk app
-// requires would leave the sign-up unfinished after the email is verified.
-class SignUpSettingsError extends Error {
-  constructor(fields: string[]) {
-    super(
-      `Your Clerk app also requires: ${fields.join(', ').replace(/_/g, ' ')}. In the Clerk dashboard, open User & authentication, make it optional, then sign up again.`,
-    )
-  }
-}
-
-function clerkMessage(err: unknown): string {
-  if (err instanceof SignUpSettingsError) return err.message
-  if (isClerkAPIResponseError(err) && err.errors[0]?.longMessage) {
-    return err.errors[0].longMessage
-  }
-  return 'Something went wrong. Please try again.'
-}
+import { AuthFormError, clerkMessage, missingFieldsError, throwOnError } from '@/lib/clerk-errors'
 
 export default function SignUpPage() {
-  const { isLoaded, signUp, setActive } = useSignUp()
+  const { signUp } = useSignUp()
   const [email, setEmail] = useState('')
   const [password, setPassword] = useState('')
   const [error, setError] = useState<string | null>(null)
   // How Clerk verifies the email: a code by default, a link if the app enables it.
   const [verifying, setVerifying] = useState<'code' | 'link' | null>(null)
   const [loading, setLoading] = useState(false)
-  const cancelFlowRef = useRef<(() => void) | null>(null)
+  const leftRef = useRef(false)
 
   useEffect(() => {
+    leftRef.current = false
     return () => {
-      cancelFlowRef.current?.()
+      leftRef.current = true
     }
   }, [])
 
-  async function finish(sessionId: string) {
-    if (!setActive) return
-    await setActive({ session: sessionId })
-    // A full load, because setActive also refreshes this page and that refresh
-    // can cancel a router.push.
-    window.location.assign('/brands')
+  // Call once the email is verified.
+  async function finish() {
+    if (signUp.status !== 'complete') {
+      if (signUp.missingFields.length > 0) throw missingFieldsError(signUp.missingFields)
+      throw new AuthFormError('Sign-up is not finished yet. Please try again.')
+    }
+    throwOnError(
+      await signUp.finalize({
+        // A full load, because finalize also refreshes this page and that
+        // refresh can cancel a router.push.
+        navigate: ({ decorateUrl }) => window.location.assign(decorateUrl('/brands')),
+      }),
+    )
   }
 
   async function handleSubmit(e: React.FormEvent) {
     e.preventDefault()
     setError(null)
-    if (!isLoaded || !signUp || !setActive) return
     setLoading(true)
-    cancelFlowRef.current?.()
 
     try {
-      const created = await signUp.create({
-        emailAddress: email,
-        password,
-      })
+      throwOnError(await signUp.password({ emailAddress: email, password }))
 
-      if (created.status === 'complete' && created.createdSessionId) {
-        await finish(created.createdSessionId)
+      if (signUp.status === 'complete') {
+        await finish()
         return
       }
-      if (created.missingFields.length > 0) throw new SignUpSettingsError(created.missingFields)
+      if (signUp.missingFields.length > 0) throw missingFieldsError(signUp.missingFields)
 
-      if (!created.verifications.emailAddress.supportedStrategies.includes('email_link')) {
-        await created.prepareEmailAddressVerification({ strategy: 'email_code' })
+      if (!signUp.verifications.emailAddress.supportedStrategies.includes('email_link')) {
+        throwOnError(await signUp.verifications.sendEmailCode())
         setVerifying('code')
         return
       }
 
-      const { startEmailLinkFlow, cancelEmailLinkFlow } = created.createEmailLinkFlow()
-      cancelFlowRef.current = cancelEmailLinkFlow
-
+      throwOnError(
+        await signUp.verifications.sendEmailLink({
+          verificationUrl: `${window.location.origin}/auth/verify`,
+        }),
+      )
       setVerifying('link')
       setLoading(false)
 
-      const attempt = await startEmailLinkFlow({
-        redirectUrl: `${window.location.origin}/auth/verify`,
-      })
-
-      if (attempt.status === 'complete' && attempt.createdSessionId) {
-        await finish(attempt.createdSessionId)
-        return
+      throwOnError(await signUp.verifications.waitForEmailLinkVerification())
+      if (leftRef.current) return
+      if (signUp.verifications.emailAddress.status !== 'verified') {
+        throw new AuthFormError(
+          'That link did not work or has expired. Sign up again to get a new one.',
+        )
       }
-      if (attempt.missingFields.length > 0) throw new SignUpSettingsError(attempt.missingFields)
-      setVerifying(null)
-      setError('That link did not work or has expired. Sign up again to get a new one.')
+      await finish()
     } catch (err) {
       setVerifying(null)
       setError(clerkMessage(err))
@@ -114,14 +98,8 @@ export default function SignUpPage() {
   }
 
   async function handleCode(code: string) {
-    if (!signUp) return
-    const attempt = await signUp.attemptEmailAddressVerification({ code })
-    if (attempt.status === 'complete' && attempt.createdSessionId) {
-      await finish(attempt.createdSessionId)
-      return
-    }
-    if (attempt.missingFields.length > 0) throw new SignUpSettingsError(attempt.missingFields)
-    throw new Error(`Unexpected sign-up status: ${attempt.status}`)
+    throwOnError(await signUp.verifications.verifyEmailCode({ code }))
+    await finish()
   }
 
   const hero = verifying ? (
@@ -149,9 +127,8 @@ export default function SignUpPage() {
           email={email}
           submitLabel="Verify and continue"
           onVerify={handleCode}
-          onResend={async () => signUp?.prepareEmailAddressVerification({ strategy: 'email_code' })}
+          onResend={async () => throwOnError(await signUp.verifications.sendEmailCode())}
           onBack={() => setVerifying(null)}
-          errorMessage={clerkMessage}
         />
       ) : verifying === 'link' ? (
         <Card className="shadow-sm">
@@ -217,7 +194,7 @@ export default function SignUpPage() {
               <div id="clerk-captcha" />
             </CardContent>
             <CardFooter className="flex flex-col gap-4">
-              <Button type="submit" size="lg" className="w-full" disabled={loading || !isLoaded}>
+              <Button type="submit" size="lg" className="w-full" disabled={loading}>
                 {loading ? 'Creating account…' : 'Sign up'}
               </Button>
               <p className="text-center text-[12px] text-muted-foreground">

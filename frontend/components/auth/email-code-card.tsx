@@ -12,6 +12,7 @@ import {
 } from '@/components/ui/card'
 import { Input } from '@/components/ui/input'
 import { Label } from '@/components/ui/label'
+import { clerkMessage } from '@/lib/clerk-errors'
 
 interface EmailCodeCardProps {
   email: string
@@ -20,7 +21,6 @@ interface EmailCodeCardProps {
   onVerify: (code: string) => Promise<void>
   onResend: () => Promise<unknown>
   onBack: () => void
-  errorMessage: (err: unknown) => string
 }
 
 /** The step that asks for the 6-digit code Clerk emailed. */
@@ -30,7 +30,6 @@ export function EmailCodeCard({
   onVerify,
   onResend,
   onBack,
-  errorMessage,
 }: EmailCodeCardProps) {
   const [code, setCode] = useState('')
   const [error, setError] = useState<string | null>(null)
@@ -45,7 +44,7 @@ export function EmailCodeCard({
       await action()
       if (kind === 'resend') setResent(true)
     } catch (err) {
-      setError(errorMessage(err))
+      setError(clerkMessage(err))
     } finally {
       setBusy(null)
     }
