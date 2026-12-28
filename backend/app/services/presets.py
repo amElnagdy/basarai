@@ -1,4 +1,4 @@
-import re
+import unicodedata
 from datetime import datetime, timezone
 
 PLATFORM_PRESETS: dict[str, tuple[int, int, str]] = {
@@ -38,15 +38,29 @@ MODEL_FOR_PROVIDER: dict[str, str] = {
     "gemini": "gemini-3-pro-image-preview",
 }
 
-_BRAND_NAME_NON_ALNUM = re.compile(r"[^a-z0-9]+")
+_COMBINING_MARK_CATEGORIES = frozenset({"Mn", "Mc"})
 
 
 def sanitize_brand_name(raw: str) -> str:
-    cleaned = _BRAND_NAME_NON_ALNUM.sub("-", raw.lower()).strip("-")
+    """Lowercase and normalize to NFC, keeping Unicode letters/digits and attached combining marks."""
+    normalized = unicodedata.normalize("NFC", raw.lower())
+    out: list[str] = []
+    in_word = False
+
+    for ch in normalized:
+        if ch.isalnum():
+            out.append(ch)
+            in_word = True
+        elif in_word and unicodedata.category(ch) in _COMBINING_MARK_CATEGORIES:
+            out.append(ch)
+        elif in_word:
+            out.append("-")
+            in_word = False
+
+    cleaned = "".join(out).strip("-")
     if not cleaned:
         return "brand"
-    truncated = cleaned[:40].rstrip("-")
-    return truncated or "brand"
+    return cleaned[:40].rstrip("-") or "brand"
 
 
 def build_download_filename(
