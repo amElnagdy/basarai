@@ -1,8 +1,11 @@
 -- ========================================
 -- A Generation is an image or a video
 -- ========================================
--- Every schema change the video work needs, in one place. Existing Generations
--- read as images, and nothing makes a video yet.
+-- Every schema change the video work needs: the enum values and the columns here,
+-- the backfill and the checks in 00021. They are split because Postgres refuses to
+-- use an enum value in the transaction that added it, and 00021 has to store
+-- 'tiktok_video_cover'. Existing Generations read as images, and nothing makes a
+-- video yet.
 
 CREATE TYPE generation_kind_t AS ENUM ('image', 'video');
 
@@ -35,79 +38,6 @@ ALTER TABLE generations
   ADD COLUMN video_path TEXT,
   ADD COLUMN poster_path TEXT,
   ADD COLUMN sent_at TIMESTAMPTZ;
-
-ALTER TABLE generations
-  -- Compared as text: Postgres refuses to use an enum value in the transaction
-  -- that added it.
-  ADD CONSTRAINT chk_generations_preset_kind
-    CHECK (
-      (kind = 'video') = (platform_preset::text IN (
-        'instagram_reel',
-        'instagram_story_video',
-        'tiktok_video',
-        'youtube_short',
-        'facebook_story_video',
-        'youtube_video',
-        'facebook_video',
-        'linkedin_video',
-        'x_video'
-      ))
-    ),
-  ADD CONSTRAINT chk_generations_kind_fields
-    CHECK (
-      CASE kind
-        WHEN 'image' THEN
-          length_seconds IS NULL AND
-          start_image_generation_id IS NULL AND
-          cost_estimate_usd IS NULL AND
-          video_path IS NULL AND
-          poster_path IS NULL
-        WHEN 'video' THEN
-          length_seconds IS NOT NULL AND length_seconds > 0 AND
-          cost_estimate_usd IS NOT NULL AND cost_estimate_usd >= 0 AND
-          image_path IS NULL
-      END
-    );
-
--- The status checks from 00006 knew only image_path. A succeeded video has its
--- clip and first frame instead; an unfinished or failed one has neither.
-ALTER TABLE generations
-  DROP CONSTRAINT chk_generations_status_succeeded,
-  DROP CONSTRAINT chk_generations_status_failed,
-  DROP CONSTRAINT chk_generations_status_pending_processing,
-  ADD CONSTRAINT chk_generations_status_succeeded
-    CHECK (
-      status != 'succeeded' OR (
-        CASE kind
-          WHEN 'image' THEN image_path IS NOT NULL
-          WHEN 'video' THEN video_path IS NOT NULL AND poster_path IS NOT NULL
-        END AND
-        error_code IS NULL AND
-        error_message IS NULL AND
-        completed_at IS NOT NULL
-      )
-    ),
-  ADD CONSTRAINT chk_generations_status_failed
-    CHECK (
-      status != 'failed' OR (
-        image_path IS NULL AND
-        video_path IS NULL AND
-        poster_path IS NULL AND
-        error_code IS NOT NULL AND
-        completed_at IS NOT NULL
-      )
-    ),
-  ADD CONSTRAINT chk_generations_status_pending_processing
-    CHECK (
-      status NOT IN ('pending', 'processing') OR (
-        image_path IS NULL AND
-        video_path IS NULL AND
-        poster_path IS NULL AND
-        error_code IS NULL AND
-        error_message IS NULL AND
-        completed_at IS NULL
-      )
-    );
 
 ALTER TABLE provider_keys ADD COLUMN no_video_access_at TIMESTAMPTZ;
 

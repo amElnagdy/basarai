@@ -40,3 +40,26 @@ def test_the_kind_check_lists_exactly_the_video_presets():
     )
 
     assert _quoted(check.group(1)) == _presets_of(GenerationKindEnum.video)
+
+
+def test_a_video_preset_the_first_enum_already_had_is_backfilled_before_the_check():
+    """A preset id from the 00001 enum meant an image, and rows may still hold it.
+
+    Reusing it for a video makes those rows an image with a video preset, which
+    chk_generations_preset_kind rejects: adding the check aborts the migration. The
+    migrations must rewrite them to an image preset first.
+    """
+    sql = _all_sql()
+    first_enum = _quoted(
+        re.search(r"CREATE TYPE platform_preset_t AS ENUM \((.*?)\);", sql, re.DOTALL).group(1)
+    )
+
+    for preset_id in first_enum & _presets_of(GenerationKindEnum.video):
+        backfill = re.search(
+            rf"UPDATE generations\s+SET platform_preset = '(\w+)'\s+"
+            rf"WHERE platform_preset = '{preset_id}'",
+            sql,
+        )
+        assert backfill, f"{preset_id} was an image preset id, so its rows need a backfill"
+        assert PLATFORM_PRESETS[backfill.group(1)].kind == GenerationKindEnum.image
+        assert sql.index(backfill.group(0)) < sql.index("CONSTRAINT chk_generations_preset_kind")
