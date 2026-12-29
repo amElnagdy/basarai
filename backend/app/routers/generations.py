@@ -8,12 +8,24 @@ from app.models.generation import (
     GenerateRequest,
     GenerationDetailResponse,
     GenerationHistoryPage,
+    GenerationOptions,
     GenerationResponse,
 )
 from app.services import generation_history
 from app.services import generations as generation_service
+from app.services.presets import generation_options
 
 router = APIRouter(prefix="/brands/{brand_id}", tags=["generations"])
+
+# Outside /brands/{brand_id}: the options are the same for every Brand.
+options_router = APIRouter(tags=["generations"])
+
+
+@options_router.get("/generation-options", response_model=GenerationOptions)
+async def list_generation_options(
+    _current_user: User = Depends(get_current_user),
+) -> GenerationOptions:
+    return generation_options()
 
 
 @router.post("/generate", response_model=GenerationResponse)

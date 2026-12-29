@@ -55,20 +55,50 @@ def _fetch_until_finished(mcp, generation_id):
 def test_generation_tools_are_offered_with_their_annotations(mcp):
     tools = mcp.list_tools()
 
-    assert tools["list_platform_presets"]["annotations"]["readOnlyHint"] is True
+    assert tools["list_generation_options"]["annotations"]["readOnlyHint"] is True
     assert tools["get_generation"]["annotations"]["readOnlyHint"] is True
     assert tools["start_generation"]["annotations"]["readOnlyHint"] is False
     assert tools["start_generation"]["annotations"]["destructiveHint"] is False
 
 
-def test_list_platform_presets_gives_ids_names_and_sizes(mcp):
-    result = mcp.call_tool("list_platform_presets")
+IMAGE_PRESET_IDS = {
+    "instagram_post", "instagram_story", "instagram_reel_cover", "facebook_post",
+    "facebook_cover", "facebook_story", "twitter_post", "twitter_header", "linkedin_post",
+    "linkedin_banner", "tiktok_video_cover", "youtube_thumbnail", "youtube_banner",
+}
 
-    presets = {p["id"]: p for p in result["structuredContent"]["presets"]}
-    assert len(presets) == 13
-    assert presets["instagram_story"] == {
-        "id": "instagram_story", "name": "Instagram Story", "width": 1080, "height": 1920,
+VERTICAL_VIDEO_PRESET_IDS = {
+    "instagram_reel", "instagram_story_video", "tiktok_video", "youtube_short",
+    "facebook_story_video",
+}
+
+LANDSCAPE_VIDEO_PRESET_IDS = {"youtube_video", "facebook_video", "linkedin_video", "x_video"}
+
+
+def test_generation_options_give_every_preset_with_its_kind_and_size(mcp):
+    result = mcp.call_tool("list_generation_options")
+
+    presets = result["structuredContent"]["presets"]
+    sizes = {p["id"]: (p["width"], p["height"]) for p in presets if p["kind"] == "video"}
+    assert {p["id"] for p in presets if p["kind"] == "image"} == IMAGE_PRESET_IDS
+    assert sizes == {
+        **dict.fromkeys(VERTICAL_VIDEO_PRESET_IDS, (720, 1280)),
+        **dict.fromkeys(LANDSCAPE_VIDEO_PRESET_IDS, (1280, 720)),
     }
+    assert {p["id"]: p for p in presets}["instagram_story"] == {
+        "id": "instagram_story", "name": "Instagram Story", "width": 1080, "height": 1920,
+        "kind": "image",
+    }
+
+
+def test_generation_options_price_every_video_length(mcp):
+    result = mcp.call_tool("list_generation_options")
+
+    assert result["structuredContent"]["video_lengths"] == [
+        {"seconds": 4, "cost_estimate_usd": 0.28},
+        {"seconds": 8, "cost_estimate_usd": 0.56},
+        {"seconds": 12, "cost_estimate_usd": 0.83},
+    ]
 
 
 def test_start_returns_a_pending_generation_then_fetch_returns_preview_url_and_metadata(
@@ -88,6 +118,7 @@ def test_start_returns_a_pending_generation_then_fetch_returns_preview_url_and_m
     assert (meta["platform_preset"], meta["width"], meta["height"], meta["provider"]) == (
         "instagram_post", 1080, 1080, "openai",
     )
+    assert (meta["kind"], meta["video_url"], meta["cost_estimate_usd"]) == ("image", None, None)
     assert meta["created_at"]
     assert meta["image_url"].endswith(f"generations/{generation_id}.png")
     [image] = [c for c in result["content"] if c["type"] == "image"]
@@ -135,6 +166,18 @@ def test_starting_with_a_blank_prompt_is_a_validation_error(mcp, db, brand):
 
     assert result["isError"] is True
     assert result["structuredContent"]["error"]["code"] == "VALIDATION_ERROR"
+    assert db.rows("generations") == []
+
+
+def test_start_generation_offers_and_accepts_image_presets_only(mcp, db, brand):
+    schema = mcp.list_tools()["start_generation"]["inputSchema"]
+    offered = schema["$defs"]["ImagePresetEnum"]["enum"]
+
+    result = _start(mcp, brand, platform_preset="instagram_reel")
+
+    assert set(offered) == IMAGE_PRESET_IDS
+    assert result["isError"] is True
+    assert "platform_preset" in str(result)
     assert db.rows("generations") == []
 
 

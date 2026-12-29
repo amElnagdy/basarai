@@ -1,4 +1,4 @@
-"""Generation tools: list the Platform Presets, start a Generation, then fetch it.
+"""Generation tools: list the options, start a Generation, then fetch it.
 
 Starting returns at once; the image is made in the background (Codex stops a
 tool after 60 seconds), so the Agent fetches the Generation until it is done.
@@ -15,24 +15,14 @@ from pydantic import BaseModel
 from app.mcp.context import current_user_id, service_client, validation_error
 from app.models.generation import (
     GenerateRequest,
+    GenerationOptions,
     GenerationStatusEnum,
+    ImagePresetEnum,
     LogoModeEnum,
-    PlatformPresetEnum,
     ProviderEnum,
 )
 from app.services import generations
-from app.services.presets import PLATFORM_PRESETS
-
-
-class PlatformPreset(BaseModel):
-    id: str
-    name: str
-    width: int
-    height: int
-
-
-class PlatformPresetList(BaseModel):
-    presets: list[PlatformPreset]
+from app.services.presets import generation_options
 
 
 class StartedGeneration(BaseModel):
@@ -41,19 +31,19 @@ class StartedGeneration(BaseModel):
 
 
 def register(server: MCPServer) -> None:
-    @server.tool(annotations=ToolAnnotations(title="List Platform Presets", read_only_hint=True))
-    def list_platform_presets() -> PlatformPresetList:
-        """List the Platform Presets: named targets, such as an Instagram post or story, that fix a Generation's size and shape.
+    @server.tool(annotations=ToolAnnotations(title="List Generation options", read_only_hint=True))
+    def list_generation_options() -> GenerationOptions:
+        """List what a Generation can be made with: the Platform Presets, and the video lengths with their prices.
 
-        Each has an id (pass it as platform_preset to start_generation), a name
-        such as "Instagram Story" and its width and height in pixels.
+        - presets: named targets, such as an Instagram post or story, that fix a
+          Generation's size and shape. Each has an id, a name such as "Instagram
+          Story", its width and height in pixels, and its kind: image or video.
+          Pass the id of an image preset as platform_preset to start_generation.
+        - video_lengths: how long a video can be, in seconds, each with its Cost
+          Estimate in US dollars on the User's own Gemini bill. Videos can't be
+          started yet.
         """
-        return PlatformPresetList(
-            presets=[
-                PlatformPreset(id=preset_id, name=name, width=width, height=height)
-                for preset_id, (width, height, name) in PLATFORM_PRESETS.items()
-            ]
-        )
+        return generation_options()
 
     @server.tool(
         annotations=ToolAnnotations(
@@ -67,7 +57,7 @@ def register(server: MCPServer) -> None:
     async def start_generation(
         brand_id: UUID,
         prompt: str,
-        platform_preset: PlatformPresetEnum,
+        platform_preset: ImagePresetEnum,
         provider: ProviderEnum,
         logo_mode: LogoModeEnum = LogoModeEnum.none,
     ) -> StartedGeneration:
@@ -78,7 +68,8 @@ def register(server: MCPServer) -> None:
         or failed. The Brand's Brand Kit, if complete, is used automatically.
 
         - prompt: what the image should show (3 to 4000 characters).
-        - platform_preset: a Platform Preset id from list_platform_presets.
+        - platform_preset: the id of a Platform Preset of kind image, from
+          list_generation_options.
         - provider: openai or gemini; the Brand needs an active Provider Key for
           it (list_brands shows which providers have one).
         - logo_mode: none (default), prompt (describe the logo in the prompt),

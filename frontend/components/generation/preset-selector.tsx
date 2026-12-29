@@ -3,11 +3,11 @@
 import { PresetFrame } from '@/components/generation/preset-frame'
 import { Eyebrow } from '@/components/ui/eyebrow'
 import { PLATFORM_PRESETS, PRESETS_BY_PLATFORM } from '@/lib/presets'
-import type { PlatformPreset } from '@/types'
+import type { ImagePreset } from '@/types'
 
 interface PresetSelectorProps {
-  value: PlatformPreset
-  onChange: (value: PlatformPreset) => void
+  value: ImagePreset
+  onChange: (value: ImagePreset) => void
   disabled?: boolean
 }
 

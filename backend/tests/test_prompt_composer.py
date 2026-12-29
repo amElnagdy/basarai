@@ -1,4 +1,4 @@
-from app.services.presets import PLATFORM_PRESETS
+from app.models.generation import ImagePresetEnum
 from app.services.prompt_composer import (
     PLATFORM_NOTES,
     TONE_STYLE_MAP,
@@ -174,8 +174,8 @@ def test_platform_label_and_dimensions_not_leaked_to_prompt():
     assert "Platform:" not in result
 
 
-def test_platform_notes_cover_all_presets():
-    for preset_id in PLATFORM_PRESETS:
+def test_platform_notes_cover_all_image_presets():
+    for preset_id in (p.value for p in ImagePresetEnum):
         assert preset_id in PLATFORM_NOTES, f"Missing PLATFORM_NOTES entry for {preset_id}"
 
 

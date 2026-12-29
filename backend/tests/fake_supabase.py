@@ -300,6 +300,8 @@ class FakeSupabaseClient:
         row = {"id": str(uuid4()), "created_at": now, "updated_at": now, **payload}
         if table == "profiles":
             row.setdefault("user_id", str(uuid4()))
+        if table == "generations":
+            row.setdefault("kind", "image")  # the column default in migration 00020
         self._check_constraints(table, row)
         self.tables.setdefault(table, []).append(row)
         return row

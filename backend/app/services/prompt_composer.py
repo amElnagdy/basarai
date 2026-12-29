@@ -104,9 +104,8 @@ def build_platform_context(
 ) -> PlatformContext:
     from app.services.presets import PLATFORM_PRESETS
 
-    _, _, label = PLATFORM_PRESETS[preset_id]
     return PlatformContext(
-        label=label,
+        label=PLATFORM_PRESETS[preset_id].label,
         width=width,
         height=height,
         aspect_ratio=aspect_ratio,

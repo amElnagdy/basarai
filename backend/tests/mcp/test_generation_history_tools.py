@@ -76,6 +76,15 @@ def test_list_generations_gives_a_prompt_excerpt(mcp, db, brand):
     assert "prompt" not in item
 
 
+def test_list_generations_gives_each_items_kind_video_url_and_cost_estimate(mcp, db, brand):
+    _seed_generation(db, brand)
+
+    result = mcp.call_tool("list_generations", {"brand_id": brand["id"]})
+
+    item = result["structuredContent"]["items"][0]
+    assert (item["kind"], item["video_url"], item["cost_estimate_usd"]) == ("image", None, None)
+
+
 def test_list_generations_filters_by_outcome_and_provider(mcp, db, brand):
     wanted = _seed_generation(
         db, brand, provider="gemini", model="gemini-image", status="failed",
