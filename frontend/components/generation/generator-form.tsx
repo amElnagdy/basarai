@@ -13,7 +13,7 @@ import { ErrorMessage } from '@/components/generation/error-message'
 import { Button } from '@/components/ui/button'
 import { downloadImageFile } from '@/lib/download'
 import { PLATFORM_PRESETS } from '@/lib/presets'
-import type { LogoMode, PlatformPreset, Provider } from '@/types'
+import type { ImagePreset, LogoMode, Provider } from '@/types'
 
 interface GeneratorFormProps {
   brandId: string
@@ -24,7 +24,7 @@ interface GeneratorFormProps {
 export function GeneratorForm({ brandId, brandName, brandHasLogo }: GeneratorFormProps) {
   const [prompt, setPrompt] = useState('')
   const [provider, setProvider] = useState<Provider>('openai')
-  const [preset, setPreset] = useState<PlatformPreset>('instagram_post')
+  const [preset, setPreset] = useState<ImagePreset>('instagram_post')
   const [logoMode, setLogoMode] = useState<LogoMode>('none')
   const [providerInitialized, setProviderInitialized] = useState(false)
   const [downloading, setDownloading] = useState(false)
@@ -66,7 +66,7 @@ export function GeneratorForm({ brandId, brandName, brandHasLogo }: GeneratorFor
   const canvasStatus =
     state.status === 'submitting' ? 'generating' : state.status === 'success' ? 'done' : 'empty'
 
-  function handlePresetChange(next: PlatformPreset) {
+  function handlePresetChange(next: ImagePreset) {
     if (state.status === 'success') reset()
     setPreset(next)
   }

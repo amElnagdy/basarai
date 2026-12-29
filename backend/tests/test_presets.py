@@ -9,12 +9,9 @@ from app.services.presets import (
 )
 
 
-def test_presets_has_exactly_13_entries():
-    assert len(PLATFORM_PRESETS) == 13
-
-
 def test_presets_dimensions_within_db_bounds():
-    for key, (w, h, _label) in PLATFORM_PRESETS.items():
+    for key, preset in PLATFORM_PRESETS.items():
+        w, h = preset.width, preset.height
         assert 256 <= w <= 4096, f"{key} width out of range"
         assert 256 <= h <= 4096, f"{key} height out of range"
 

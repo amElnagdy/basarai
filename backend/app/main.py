@@ -41,6 +41,7 @@ app.include_router(brands.router)
 app.include_router(keys.router)
 app.include_router(kit.router)
 app.include_router(generations.router)
+app.include_router(generations.options_router)
 app.add_exception_handler(ServiceError, service_error_handler)
 mount_mcp(app)
 

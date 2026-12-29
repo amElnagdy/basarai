@@ -109,7 +109,7 @@ def _generate(web, brand_id, **overrides):
 GENERATION_FIELDS = {
     "id", "prompt", "provider", "model", "platform_preset", "width", "height",
     "logo_mode", "status", "image_url", "download_filename", "error_code",
-    "error_message", "created_at", "completed_at",
+    "error_message", "created_at", "completed_at", "kind", "video_url", "cost_estimate_usd",
 }
 
 
@@ -129,6 +129,15 @@ def test_generate_returns_the_succeeded_generation(web, db, brand):
     assert body["image_url"].endswith(f"/brands/{brand['id']}/generations/{body['id']}.png")
     assert body["download_filename"].endswith(".png")
     assert body["error_code"] is None
+    assert (body["kind"], body["video_url"], body["cost_estimate_usd"]) == ("image", None, None)
+
+
+def test_generate_refuses_a_video_preset(web, db, brand):
+    response = _generate(web, brand["id"], platform_preset="instagram_reel")
+
+    assert response.status_code == 400
+    assert response.json()["error"]["code"] == "VALIDATION_ERROR"
+    assert db.rows("generations") == []
 
 
 def test_generate_stores_the_png_at_the_preset_size(web, db, brand):
@@ -234,6 +243,32 @@ def test_generate_unclassified_provider_exception_is_502(web, db, provider, bran
     assert row["status"] == "failed"
 
 
+# -- options ------------------------------------------------------------------
+
+
+def test_generation_options_list_preset_kinds_and_priced_video_lengths(web):
+    response = web.get("/generation-options")
+
+    assert response.status_code == 200
+    body = response.json()
+    presets = {p["id"]: p for p in body["presets"]}
+    assert len(presets) == 22
+    assert presets["instagram_post"]["kind"] == "image"
+    assert presets["youtube_short"] == {
+        "id": "youtube_short", "name": "YouTube Short", "width": 720, "height": 1280,
+        "kind": "video",
+    }
+    assert body["video_lengths"] == [
+        {"seconds": 4, "cost_estimate_usd": 0.28},
+        {"seconds": 8, "cost_estimate_usd": 0.56},
+        {"seconds": 12, "cost_estimate_usd": 0.83},
+    ]
+
+
+def test_generation_options_need_a_signed_in_user(client):
+    assert client.get("/generation-options").status_code == 401
+
+
 # -- history ------------------------------------------------------------------
 
 
@@ -276,6 +311,8 @@ def test_history_lists_terminal_generations_newest_first(web, db, brand):
     assert body["next_cursor"] is None
     assert [item["id"] for item in body["items"]] == [new["id"], old["id"]]
     assert body["items"][0]["error_message"] == "Rate limit exceeded"
+    for item in body["items"]:
+        assert (item["kind"], item["video_url"], item["cost_estimate_usd"]) == ("image", None, None)
 
 
 def test_history_pages_with_a_cursor(web, db, brand):

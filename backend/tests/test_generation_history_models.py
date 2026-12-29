@@ -20,6 +20,9 @@ def _make_item(**overrides):
         "status": "succeeded",
         "image_url": "https://example.com/image.png",
         "error_message": None,
+        "kind": "image",
+        "video_url": None,
+        "cost_estimate_usd": None,
         "created_at": "2026-06-07T12:30:00Z",
         "completed_at": "2026-06-07T12:30:15Z",
     }
@@ -66,6 +69,9 @@ def test_history_detail_rejects_non_terminal_status():
             download_filename=None,
             error_code=None,
             error_message=None,
+            kind="image",
+            video_url=None,
+            cost_estimate_usd=None,
             created_at="2026-06-07T12:30:00Z",
             completed_at=None,
         )

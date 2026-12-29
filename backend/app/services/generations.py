@@ -141,7 +141,7 @@ def _check_request(
 
 
 def _pending_values(brand_id: UUID | str, request: GenerateRequest) -> dict:
-    width, height, _label = PLATFORM_PRESETS[request.platform_preset.value]
+    preset = PLATFORM_PRESETS[request.platform_preset.value]
     return {
         "id": str(uuid4()),
         "brand_id": str(brand_id),
@@ -149,8 +149,8 @@ def _pending_values(brand_id: UUID | str, request: GenerateRequest) -> dict:
         "provider": request.provider.value,
         "model": MODEL_FOR_PROVIDER[request.provider.value],
         "platform_preset": request.platform_preset.value,
-        "width": width,
-        "height": height,
+        "width": preset.width,
+        "height": preset.height,
         "logo_mode": request.logo_mode.value,
     }
 
