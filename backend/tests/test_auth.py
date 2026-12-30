@@ -65,31 +65,30 @@ def _call(token: str):
 
 
 class FakeQuery:
-    def __init__(self, owner):
+    def __init__(self, owner, table):
         self._owner = owner
+        self._table = table
         self._op = None
-
-    def table(self, _name):
-        return self
 
     def select(self, *_args, **_kwargs):
         self._op = "select"
+        self._owner.selects.append(self._table)
         return self
 
-    def eq(self, *_args, **_kwargs):
+    def eq(self, column, value):
+        self._owner.eq_calls.append((self._table, column, value))
         return self
 
     def upsert(self, json, **kwargs):
         self._op = "upsert"
-        self._owner.upsert_calls.append((json, kwargs))
+        self._owner.upsert_calls.append((self._table, json, kwargs))
         return self
 
     def execute(self):
         if self._op == "select":
-            self._owner.select_count += 1
             data = (
                 self._owner.first_select
-                if self._owner.select_count == 1
+                if len(self._owner.selects) == 1
                 else self._owner.later_select
             )
             return SimpleNamespace(data=data)
@@ -103,61 +102,74 @@ class FakeClient:
         self.first_select = first_select
         self.later_select = later_select if later_select is not None else first_select
         self.upsert_result = upsert_result
-        self.select_count = 0
+        self.selects = []
+        self.eq_calls = []
         self.upsert_calls = []
 
     def table(self, name):
-        return FakeQuery(self).table(name)
+        return FakeQuery(self, name)
 
 
 def _patch_profile(monkeypatch, client: FakeClient):
     monkeypatch.setattr(auth_mod, "get_service_client", lambda: client)
 
 
-def test_valid_token_returns_internal_uuid(monkeypatch, patch_jwks, private_key):
-    _patch_profile(
-        monkeypatch,
-        FakeClient(first_select=[{"user_id": PROFILE_ID}]),
+def _assert_profile_lookup(client: FakeClient):
+    assert client.eq_calls
+    assert all(
+        call == ("profiles", "clerk_user_id", CLERK_SUB) for call in client.eq_calls
     )
+
+
+def test_valid_token_returns_internal_uuid(monkeypatch, patch_jwks, private_key):
+    client = FakeClient(first_select=[{"user_id": PROFILE_ID}])
+    _patch_profile(monkeypatch, client)
     user = _call(make_token(private_key))
     assert user.id == PROFILE_ID
     assert user.email == "user@example.com"
     assert not hasattr(user, "access_token") or "access_token" not in user.model_dump()
+    _assert_profile_lookup(client)
+    assert client.upsert_calls == []
 
 
-def test_missing_email_returns_401(patch_jwks, private_key):
+@pytest.mark.parametrize(
+    ("claim_overrides", "expected_status"),
+    [
+        pytest.param(lambda now: {"email": _MISSING}, 401, id="missing-email"),
+        pytest.param(
+            lambda now: {"iss": "https://other-issuer.example.com"},
+            401,
+            id="wrong-issuer",
+        ),
+        pytest.param(lambda now: {"sub": "   "}, 401, id="blank-sub"),
+        pytest.param(
+            lambda now: {"iat": now - 120, "nbf": now - 120, "exp": now - 10},
+            401,
+            id="expired-outside-leeway",
+        ),
+        pytest.param(
+            lambda now: {"iat": now - 120, "nbf": now - 120, "exp": now - 1},
+            None,
+            id="expired-within-leeway",
+        ),
+        pytest.param(lambda now: {"azp": _MISSING}, 401, id="azp-missing"),
+        pytest.param(
+            lambda now: {"azp": "https://evil.example"}, 401, id="azp-not-allowed"
+        ),
+        pytest.param(lambda now: {"azp": 123}, 401, id="azp-non-string"),
+    ],
+)
+def test_claim_validation_enforces_contract(
+    monkeypatch, patch_jwks, private_key, claim_overrides, expected_status
+):
+    _patch_profile(monkeypatch, FakeClient(first_select=[{"user_id": PROFILE_ID}]))
+    token = make_token(private_key, **claim_overrides(int(time.time())))
+    if expected_status is None:
+        assert _call(token).id == PROFILE_ID
+        return
     with pytest.raises(HTTPException) as exc:
-        _call(make_token(private_key, email=_MISSING))
-    assert exc.value.status_code == 401
-    assert exc.value.detail["error"]["code"] == "INVALID_TOKEN"
-
-
-def test_wrong_issuer_returns_401(patch_jwks, private_key):
-    with pytest.raises(HTTPException) as exc:
-        _call(make_token(private_key, iss="https://other-issuer.example.com"))
-    assert exc.value.status_code == 401
-    assert exc.value.detail["error"]["code"] == "INVALID_TOKEN"
-
-
-def test_expired_token_returns_401(patch_jwks, private_key):
-    now = int(time.time())
-    with pytest.raises(HTTPException) as exc:
-        _call(make_token(private_key, iat=now - 120, nbf=now - 120, exp=now - 60))
-    assert exc.value.status_code == 401
-    assert exc.value.detail["error"]["code"] == "INVALID_TOKEN"
-
-
-def test_azp_missing_returns_401(patch_jwks, private_key):
-    with pytest.raises(HTTPException) as exc:
-        _call(make_token(private_key, azp=_MISSING))
-    assert exc.value.status_code == 401
-    assert exc.value.detail["error"]["code"] == "INVALID_TOKEN"
-
-
-def test_azp_not_allowed_returns_401(patch_jwks, private_key):
-    with pytest.raises(HTTPException) as exc:
-        _call(make_token(private_key, azp="https://evil.example"))
-    assert exc.value.status_code == 401
+        _call(token)
+    assert exc.value.status_code == expected_status
     assert exc.value.detail["error"]["code"] == "INVALID_TOKEN"
 
 
@@ -186,7 +198,7 @@ def test_supabase_shaped_es256_token_returns_401(monkeypatch):
     assert exc.value.detail["error"]["code"] == "INVALID_TOKEN"
 
 
-def test_jwks_unreachable_returns_5xx_not_401(monkeypatch, private_key):
+def test_jwks_unreachable_returns_503_service_unavailable(monkeypatch, private_key):
     def boom(_token):
         raise PyJWKClientConnectionError("unable to fetch JWKS")
 
@@ -197,21 +209,11 @@ def test_jwks_unreachable_returns_5xx_not_401(monkeypatch, private_key):
     )
     with pytest.raises(HTTPException) as exc:
         _call(make_token(private_key))
-    assert exc.value.status_code >= 500
-    assert exc.value.status_code != 401
-    assert exc.value.detail["error"]["code"] != "INVALID_TOKEN"
+    assert exc.value.status_code == 503
+    assert exc.value.detail["error"]["code"] == "SERVICE_UNAVAILABLE"
 
 
-def test_profile_hit_returns_uuid(monkeypatch, patch_jwks, private_key):
-    client = FakeClient(first_select=[{"user_id": PROFILE_ID}])
-    _patch_profile(monkeypatch, client)
-    user = _call(make_token(private_key))
-    assert user.id == PROFILE_ID
-    assert client.select_count == 1
-    assert client.upsert_calls == []
-
-
-def test_profile_miss_upserts_then_selects(monkeypatch, patch_jwks, private_key):
+def test_unknown_profile_upserts_then_returns_uuid(monkeypatch, patch_jwks, private_key):
     client = FakeClient(
         first_select=[],
         later_select=[{"user_id": PROFILE_ID}],
@@ -220,12 +222,14 @@ def test_profile_miss_upserts_then_selects(monkeypatch, patch_jwks, private_key)
     _patch_profile(monkeypatch, client)
     user = _call(make_token(private_key))
     assert user.id == PROFILE_ID
-    assert client.select_count == 2
-    assert len(client.upsert_calls) == 1
-    payload, kwargs = client.upsert_calls[0]
-    assert payload == {"clerk_user_id": CLERK_SUB}
-    assert kwargs["on_conflict"] == "clerk_user_id"
-    assert kwargs["ignore_duplicates"] is True
+    _assert_profile_lookup(client)
+    assert client.upsert_calls == [
+        (
+            "profiles",
+            {"clerk_user_id": CLERK_SUB},
+            {"on_conflict": "clerk_user_id", "ignore_duplicates": True},
+        )
+    ]
 
 
 def test_profile_duplicate_winner_reselects_existing_row(
@@ -239,10 +243,7 @@ def test_profile_duplicate_winner_reselects_existing_row(
     _patch_profile(monkeypatch, client)
     user = _call(make_token(private_key))
     assert user.id == PROFILE_ID
-    assert client.select_count == 2
-    assert len(client.upsert_calls) == 1
-    _, kwargs = client.upsert_calls[0]
-    assert kwargs["ignore_duplicates"] is True
+    _assert_profile_lookup(client)
 
 
 def test_malformed_token_returns_401_not_500():
