@@ -1,6 +1,20 @@
+ifeq ($(OS),Windows_NT)
+# /bin/bash doesn't exist on Windows; without this, make falls back to cmd.exe.
+# Installed elsewhere? make GIT_BASH=D:/path/to/Git/bin/bash.exe up
+GIT_BASH ?= C:/Program Files/Git/bin/bash.exe
+SHELL := $(GIT_BASH)
+else
 SHELL := /bin/bash
+endif
 
 .PHONY: build up down logs restart shell health clean dev dev-backend dev-frontend lint test
+
+# Backend venv (backend/venv), created with: python -m venv backend/venv && backend/venv/<bin>/pip install -r backend/requirements.txt
+ifeq ($(OS),Windows_NT)
+VENV_PYTHON ?= venv/Scripts/python.exe
+else
+VENV_PYTHON ?= venv/bin/python
+endif
 
 IMAGE_NAME ?= basarai
 CONTAINER_NAME ?= basarai-app
@@ -59,4 +73,5 @@ lint:
 	cd frontend && npm run lint
 
 test:
-	cd backend && pytest
+	cd backend && $(VENV_PYTHON) -m pytest
+	cd frontend && npm test

@@ -17,15 +17,32 @@ export const BASAR_ACCENT = '#1E6E82'
 /**
  * Readable text color for a solid `--brand` fill, by WCAG relative luminance.
  */
+// Pure black: #0B1220 caps mid-tone brands near 4.33:1, below the 4.5:1 floor.
+const ON_BRAND_DARK = '#000000'
+const ON_BRAND_LIGHT = '#FFFFFF'
+
 export function onBrandTextColor(hex: string): string {
   const c = normalizeHex(hex)
-  if (!c) return '#FFFFFF'
+  if (!c) return ON_BRAND_LIGHT
   const toLinear = (v: number) => (v <= 0.03928 ? v / 12.92 : Math.pow((v + 0.055) / 1.055, 2.4))
   const r = toLinear(parseInt(c.slice(0, 2), 16) / 255)
   const g = toLinear(parseInt(c.slice(2, 4), 16) / 255)
   const b = toLinear(parseInt(c.slice(4, 6), 16) / 255)
   const luminance = 0.2126 * r + 0.7152 * g + 0.0722 * b
-  return luminance > 0.5 ? '#0B1220' : '#FFFFFF'
+  // Pick whichever text color gives the higher WCAG contrast ratio.
+  const dark = relativeLuminanceOfHex(ON_BRAND_DARK)
+  const contrastWithLight = 1.05 / (luminance + 0.05)
+  const contrastWithDark = (luminance + 0.05) / (dark + 0.05)
+  return contrastWithDark > contrastWithLight ? ON_BRAND_DARK : ON_BRAND_LIGHT
+}
+
+function relativeLuminanceOfHex(hex: string): number {
+  const c = hex.replace(/^#/, '')
+  const toLinear = (v: number) => (v <= 0.03928 ? v / 12.92 : Math.pow((v + 0.055) / 1.055, 2.4))
+  const r = toLinear(parseInt(c.slice(0, 2), 16) / 255)
+  const g = toLinear(parseInt(c.slice(2, 4), 16) / 255)
+  const b = toLinear(parseInt(c.slice(4, 6), 16) / 255)
+  return 0.2126 * r + 0.7152 * g + 0.0722 * b
 }
 
 /** Accepts #abc / #aabbcc / aabbcc. Returns 6 hex chars, or null if invalid. */
